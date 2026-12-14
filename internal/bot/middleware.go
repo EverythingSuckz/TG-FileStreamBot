@@ -21,6 +21,11 @@ import (
 // floodWaitLogger reports FLOOD_WAIT answers from Telegram. It sits between the
 // waiter and the rate limiter, so every single attempt that got throttled is
 // logged, not just the final failure.
+//
+// It runs inside the waiter, before the waiter decides what to do with the
+// answer, so the message stays neutral: a retry is not promised here — the
+// waiter may still give up when the requested wait exceeds the cap or the retry
+// budget is spent.
 type floodWaitLogger struct {
 	log *zap.Logger
 }
@@ -29,7 +34,7 @@ func (m floodWaitLogger) Handle(next tg.Invoker) telegram.InvokeFunc {
 	return func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
 		err := next.Invoke(ctx, input, output)
 		if d, ok := tgerr.AsFloodWait(err); ok {
-			m.log.Warn("Telegram asked to wait, retrying",
+			m.log.Warn("Telegram asked to wait",
 				zap.String("method", methodName(input)),
 				zap.Duration("wait", d),
 			)
