@@ -11,7 +11,18 @@ import (
 
 	"github.com/celestix/gotgproto"
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 	"go.uber.org/zap"
+)
+
+const (
+	// maxFloodWaits caps how many FLOOD_WAIT responses a single block may
+	// absorb. These waits do not consume StreamMaxRetries attempts.
+	maxFloodWaits = 10
+	// maxFloodWaitDuration is the longest FLOOD_WAIT we are willing to sleep
+	// through mid-stream. Longer waits abort the block instead of stalling
+	// the client connection indefinitely.
+	maxFloodWaitDuration = 60 * time.Second
 )
 
 // calculateBlockSize func determines optimal block size based on the range requested.
@@ -249,7 +260,9 @@ func (p *StreamPipe) downloadBlockWithRetry(offset int64) ([]byte, error) {
 	backoff := 100 * time.Millisecond   // initial backoff = 100ms
 	const maxBackoff = 15 * time.Second // max backoff = 15s
 
-	for attempt := 0; attempt < config.ValueOf.StreamMaxRetries; attempt++ {
+	floodWaits := 0
+
+	for attempt := 0; attempt < config.ValueOf.StreamMaxRetries; {
 		// check context before each attempt
 		if p.ctx.Err() != nil {
 			return nil, p.ctx.Err()
@@ -270,6 +283,31 @@ func (p *StreamPipe) downloadBlockWithRetry(offset int64) ([]byte, error) {
 		// don't retry on context cancellation
 		if p.ctx.Err() != nil {
 			return nil, p.ctx.Err()
+		}
+
+		// FLOOD_WAIT tells us exactly how long to back off. Sleeping for the
+		// requested duration (plus a small margin) and retrying without
+		// consuming an attempt keeps the stream alive; the exponential backoff
+		// below is far shorter than typical waits, which used to exhaust all
+		// retries and cut the response short.
+		if wait, ok := tgerr.AsFloodWait(err); ok && floodWaits < maxFloodWaits && wait <= maxFloodWaitDuration {
+			floodWaits++
+			p.log.Debug("flood wait while downloading block",
+				zap.Int64("offset", offset),
+				zap.Duration("wait", wait),
+				zap.Int("floodWaits", floodWaits),
+			)
+			select {
+			case <-time.After(wait + 500*time.Millisecond):
+				continue
+			case <-p.ctx.Done():
+				return nil, p.ctx.Err()
+			}
+		}
+
+		attempt++
+		if attempt >= config.ValueOf.StreamMaxRetries {
+			break
 		}
 
 		// exponential backoff
