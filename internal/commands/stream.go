@@ -58,10 +58,16 @@ func sendLink(ctx *ext.Context, u *ext.Update) error {
 		ctx.Reply(u, ext.ReplyTextString("Sorry, this message type is unsupported."), nil)
 		return dispatcher.EndGroups
 	}
+	// albums come as separate messages, space out the replies to avoid FLOOD_WAIT
+	if err := utils.SendPacer.Wait(ctx.Context, chatId); err != nil {
+		utils.Logger.Sugar().Debug(err)
+		return dispatcher.EndGroups
+	}
+	defer utils.SendPacer.Done(chatId)
 	update, err := utils.ForwardMessages(ctx, chatId, config.ValueOf.LogChannelID, u.EffectiveMessage.ID)
 	if err != nil {
 		utils.Logger.Sugar().Error(err)
-		ctx.Reply(u, ext.ReplyTextString(fmt.Sprintf("Error - %s", err.Error())), nil)
+		ctx.Reply(u, ext.ReplyTextString(errorText(err)), nil)
 		return dispatcher.EndGroups
 	}
 	if len(update.Updates) < 2 {
@@ -130,7 +136,14 @@ func sendLink(ctx *ext.Context, u *ext.Update) error {
 	}
 	if err != nil {
 		utils.Logger.Sugar().Error(err)
-		ctx.Reply(u, ext.ReplyTextString(fmt.Sprintf("Error - %s", err.Error())), nil)
+		ctx.Reply(u, ext.ReplyTextString(errorText(err)), nil)
 	}
 	return dispatcher.EndGroups
+}
+
+func errorText(err error) string {
+	if hint, ok := utils.DescribeFloodWait(err); ok {
+		return hint
+	}
+	return fmt.Sprintf("Error - %s", err.Error())
 }
