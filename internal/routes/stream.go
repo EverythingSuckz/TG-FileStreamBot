@@ -28,6 +28,8 @@ func (e *allRoutes) LoadHome(r *Route) {
 func getStreamRoute(ctx *gin.Context) {
 	w := ctx.Writer
 	r := ctx.Request
+	// gin's own context isn't cancelled when the client disconnects
+	reqCtx := r.Context()
 
 	messageIDParm := ctx.Param("messageID")
 	messageID, err := strconv.Atoi(messageIDParm)
@@ -45,7 +47,7 @@ func getStreamRoute(ctx *gin.Context) {
 	worker := bot.GetNextWorker()
 
 	file, err := utils.TimeFuncWithResult(log, "FileFromMessage", func() (*types.File, error) {
-		return utils.FileFromMessage(ctx, worker.Client, messageID)
+		return utils.FileFromMessage(reqCtx, worker.Client, messageID)
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -65,7 +67,7 @@ func getStreamRoute(ctx *gin.Context) {
 
 	// for photo messages
 	if file.FileSize == 0 {
-		res, err := worker.Client.API().UploadGetFile(ctx, &tg.UploadGetFileRequest{
+		res, err := worker.Client.API().UploadGetFile(reqCtx, &tg.UploadGetFileRequest{
 			Location: file.Location,
 			Offset:   0,
 			Limit:    1024 * 1024,
@@ -127,7 +129,7 @@ func getStreamRoute(ctx *gin.Context) {
 	ctx.Header("Content-Disposition", fmt.Sprintf("%s; filename=\"%s\"", disposition, file.FileName))
 
 	if r.Method != "HEAD" {
-		pipe, err := stream.NewStreamPipe(ctx, worker.Client, file.Location, start, end, log)
+		pipe, err := stream.NewStreamPipe(reqCtx, worker.Client, file.Location, start, end, log)
 		if err != nil {
 			log.Error("Failed to create stream pipe", zap.Error(err))
 			return

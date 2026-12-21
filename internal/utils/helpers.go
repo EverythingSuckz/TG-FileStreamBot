@@ -33,6 +33,9 @@ func IsClientDisconnectError(err error) bool {
 	if err == nil {
 		return false
 	}
+	if errors.Is(err, context.Canceled) {
+		return true
+	}
 	errStr := err.Error()
 	return strings.Contains(errStr, "connection was aborted") ||
 		strings.Contains(errStr, "connection reset by peer") ||
