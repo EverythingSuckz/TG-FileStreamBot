@@ -6,14 +6,7 @@ import (
 	"time"
 )
 
-// ChatPacer keeps at least a fixed delay between operations that belong to the
-// same chat.
-//
-// A media group is delivered as one update per message, so a single album of 8
-// photos makes the bot forward 8 messages and send 8 replies in a couple of
-// seconds. Telegram answers that burst with 420 FLOOD_WAIT. The retry
-// middleware absorbs those answers, this pacer keeps most of them from
-// happening in the first place.
+// ChatPacer keeps a minimum delay between replies in the same chat
 type ChatPacer struct {
 	interval time.Duration
 
@@ -21,8 +14,7 @@ type ChatPacer struct {
 	next map[int64]time.Time
 }
 
-// NewChatPacer returns a pacer that allows one operation per interval for a
-// given chat. A non-positive interval disables pacing.
+// NewChatPacer creates a ChatPacer, interval <= 0 disables it
 func NewChatPacer(interval time.Duration) *ChatPacer {
 	return &ChatPacer{
 		interval: interval,
@@ -30,8 +22,7 @@ func NewChatPacer(interval time.Duration) *ChatPacer {
 	}
 }
 
-// Wait blocks until the next operation for chatID is allowed to run and
-// reserves its slot.
+// Wait blocks until it's this chat's turn
 func (p *ChatPacer) Wait(ctx context.Context, chatID int64) error {
 	if p == nil || p.interval <= 0 {
 		return nil
@@ -67,13 +58,7 @@ func (p *ChatPacer) Wait(ctx context.Context, chatID int64) error {
 	}
 }
 
-// Done records that the operation started by Wait for chatID has finished.
-//
-// Wait reserves the slot when the operation starts, so a slow forward or a
-// flood wait retry would eat the whole interval and the next message would
-// start immediately after it. Done moves the anchor to the moment the reply
-// was sent, which makes interval the real gap between two finished replies.
-// Callers use one Wait and one Done per message, never two Waits.
+// Done restarts the delay from now. call it once the reply is sent
 func (p *ChatPacer) Done(chatID int64) {
 	if p == nil || p.interval <= 0 {
 		return
@@ -86,10 +71,8 @@ func (p *ChatPacer) Done(chatID int64) {
 	}
 }
 
-// SendPacer is the process wide pacer used before answering a user.
 var SendPacer = NewChatPacer(0)
 
-// InitSendPacer configures SendPacer from the loaded configuration.
 func InitSendPacer(interval time.Duration) {
 	SendPacer = NewChatPacer(interval)
 }

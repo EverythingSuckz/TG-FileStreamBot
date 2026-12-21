@@ -181,8 +181,7 @@ func (c *config) loadConfigFromArgs(log *zap.Logger, cmd *cobra.Command) {
 		"rate-limit-burst",
 		"send-delay-ms",
 	} {
-		// Explicitly set flags win over the env file, including the value 0,
-		// which is a valid setting for the flood control knobs.
+		// 0 is valid for these, so only skip flags that weren't passed
 		if !cmd.Flags().Changed(name) {
 			continue
 		}

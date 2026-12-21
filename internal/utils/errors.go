@@ -7,8 +7,7 @@ import (
 	"github.com/gotd/td/tgerr"
 )
 
-// DescribeFloodWait turns a FLOOD_WAIT error into a message a user can act on.
-// It returns false when err is not a flood wait.
+// DescribeFloodWait returns a user friendly message if err is a flood wait
 func DescribeFloodWait(err error) (string, bool) {
 	if err == nil {
 		return "", false

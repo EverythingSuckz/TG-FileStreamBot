@@ -76,8 +76,6 @@ func TestChatPacerDisabled(t *testing.T) {
 	}
 }
 
-// Done must move the anchor to the end of the work, so the delay is the gap
-// between two finished replies and not between their starts.
 func TestChatPacerDoneAnchorsToCompletion(t *testing.T) {
 	const interval = 50 * time.Millisecond
 	p := NewChatPacer(interval)
@@ -96,7 +94,6 @@ func TestChatPacerDoneAnchorsToCompletion(t *testing.T) {
 	if d < 45*time.Millisecond {
 		t.Fatalf("second wait took %v, want the full interval after completion", d)
 	}
-	// One Wait plus one Done must not stack two intervals.
 	if d > 2*interval {
 		t.Fatalf("second wait took %v, want at most one interval", d)
 	}
