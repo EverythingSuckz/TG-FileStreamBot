@@ -31,3 +31,6 @@ dist/
 # logs folder
 logs/
 *.log
+
+# benchmark results
+bench-results/
