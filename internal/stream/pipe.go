@@ -177,32 +177,21 @@ func (p *StreamPipe) prefetch() {
 				blockNum := currentBlock + idx
 				blockOffset := offset + int64(idx)*p.blockSize
 
-				data, err := p.downloadBlockWithRetry(blockOffset)
+				needed := p.blockSize
+				if blockNum == totalBlocks-1 {
+					needed = rightTrim
+				}
+
+				data, err := p.downloadBlockWithRetry(blockOffset, needed)
 				if err != nil {
 					results[idx] <- blockResult{err: err}
 					return
 				}
 
-				dataLen := int64(len(data))
-
 				// trim first/last block to exact range
-				if totalBlocks == 1 {
-					if dataLen < rightTrim {
-						rightTrim = dataLen
-					}
-					if leftTrim > dataLen {
-						leftTrim = dataLen
-					}
-					data = data[leftTrim:rightTrim]
-				} else if blockNum == 0 {
-					if leftTrim > dataLen {
-						leftTrim = dataLen
-					}
+				data = data[:needed]
+				if blockNum == 0 {
 					data = data[leftTrim:]
-				} else if blockNum == totalBlocks-1 {
-					if dataLen > rightTrim {
-						data = data[:rightTrim]
-					}
 				}
 
 				results[idx] <- blockResult{data: data}
@@ -236,7 +225,8 @@ func (p *StreamPipe) prefetch() {
 }
 
 // downloadBlockWithRetry fetches a block with exponential backoff retry.
-func (p *StreamPipe) downloadBlockWithRetry(offset int64) ([]byte, error) {
+// a block with less than needed bytes counts as failed.
+func (p *StreamPipe) downloadBlockWithRetry(offset, needed int64) ([]byte, error) {
 	var lastErr error
 
 	// TODO: make configurable later
@@ -255,6 +245,9 @@ func (p *StreamPipe) downloadBlockWithRetry(offset int64) ([]byte, error) {
 		})
 		cancel()
 
+		if err == nil && int64(len(data)) < needed {
+			err = fmt.Errorf("%w: got %d of %d bytes", ErrShortBlock, len(data), needed)
+		}
 		if err == nil {
 			return data, nil
 		}

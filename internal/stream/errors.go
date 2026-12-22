@@ -9,6 +9,9 @@ var (
 	// a block fetch exceeded the timeout.
 	ErrBlockTimeout = errors.New("block fetch timed out")
 
+	// Telegram returned less data than requested.
+	ErrShortBlock = errors.New("short block")
+
 	// all retry attempts failed.
 	ErrMaxRetriesExceeded = errors.New("max retries exceeded")
 
