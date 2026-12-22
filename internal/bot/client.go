@@ -3,6 +3,7 @@ package bot
 import (
 	"EverythingSuckz/fsb/config"
 	"EverythingSuckz/fsb/internal/commands"
+	"EverythingSuckz/fsb/internal/stats"
 	"context"
 	"time"
 
@@ -50,6 +51,7 @@ func StartClient(log *zap.Logger) (*gotgproto.Client, error) {
 		if result.err != nil {
 			return nil, result.err
 		}
+		stats.Bots = Workers.stats
 		commands.Load(log, result.client.Dispatcher)
 		log.Info("Client started", zap.String("username", result.client.Self.Username))
 		Bot = result.client

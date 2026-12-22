@@ -2,6 +2,7 @@ package routes
 
 import (
 	"EverythingSuckz/fsb/internal/bot"
+	"EverythingSuckz/fsb/internal/stats"
 	"EverythingSuckz/fsb/internal/stream"
 	"EverythingSuckz/fsb/internal/types"
 	"EverythingSuckz/fsb/internal/utils"
@@ -30,6 +31,13 @@ func getStreamRoute(ctx *gin.Context) {
 	r := ctx.Request
 	// gin's own context isn't cancelled when the client disconnects
 	reqCtx := r.Context()
+
+	streamFailed := false
+	defer func() {
+		// a viewer leaving isn't a failure
+		failed := streamFailed || w.Status() >= http.StatusBadRequest
+		stats.AddRequest(failed && reqCtx.Err() == nil)
+	}()
 
 	messageIDParm := ctx.Param("messageID")
 	messageID, err := strconv.Atoi(messageIDParm)
@@ -86,6 +94,7 @@ func getStreamRoute(ctx *gin.Context) {
 		ctx.Header("Content-Disposition", fmt.Sprintf("inline; filename=\"%s\"", file.FileName))
 		if r.Method != "HEAD" {
 			ctx.Data(http.StatusOK, file.MimeType, fileBytes)
+			stats.AddBytes(w.Size())
 		}
 		return
 	}
@@ -133,12 +142,14 @@ func getStreamRoute(ctx *gin.Context) {
 		pipe, err := stream.NewStreamPipe(reqCtx, worker.Client, file.Location, start, end, log)
 		if err != nil {
 			log.Error("Failed to create stream pipe", zap.Error(err))
+			streamFailed = true
 			return
 		}
 		defer pipe.Close()
-		if _, err := io.CopyN(w, pipe, contentLength); err != nil {
+		if _, err := io.CopyN(stats.Writer{Writer: w}, pipe, contentLength); err != nil {
 			if !utils.IsClientDisconnectError(err) {
 				log.Error("Error while copying stream", zap.Error(err))
+				streamFailed = true
 			}
 		}
 	}

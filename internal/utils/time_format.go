@@ -3,6 +3,7 @@ package utils
 import (
 	"fmt"
 	"math/bits"
+	"strings"
 )
 
 func TimeFormat(seconds uint64) (timeStr string) {
@@ -31,12 +32,12 @@ func TimeFormat(seconds uint64) (timeStr string) {
 			timeStr += fmt.Sprintf("%d minutes, ", minutes)
 		}
 	}
-	if seconds > 0 {
+	if seconds > 0 || timeStr == "" {
 		if seconds == 1 {
 			timeStr += fmt.Sprintf("%d second", seconds)
 		} else {
 			timeStr += fmt.Sprintf("%d seconds", seconds)
 		}
 	}
-	return timeStr
+	return strings.TrimSuffix(timeStr, ", ")
 }

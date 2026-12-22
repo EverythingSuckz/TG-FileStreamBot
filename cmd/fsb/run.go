@@ -5,6 +5,7 @@ import (
 	"EverythingSuckz/fsb/internal/bot"
 	"EverythingSuckz/fsb/internal/cache"
 	"EverythingSuckz/fsb/internal/routes"
+	"EverythingSuckz/fsb/internal/stats"
 	"EverythingSuckz/fsb/internal/types"
 	"EverythingSuckz/fsb/internal/utils"
 	"fmt"
@@ -23,8 +24,6 @@ var runCmd = &cobra.Command{
 	DisableSuggestions: false,
 	Run:                runApp,
 }
-
-var startTime time.Time = time.Now()
 
 func runApp(cmd *cobra.Command, args []string) {
 	// initialize logger early so config loading is logged to file
@@ -70,7 +69,7 @@ func getRouter(log *zap.Logger) *gin.Engine {
 		ctx.JSON(http.StatusOK, types.RootResponse{
 			Message: "Server is running.",
 			Ok:      true,
-			Uptime:  utils.TimeFormat(uint64(time.Since(startTime).Seconds())),
+			Uptime:  utils.TimeFormat(uint64(time.Since(stats.StartTime).Seconds())),
 			Version: versionString,
 		})
 	})

@@ -2,6 +2,7 @@ package bot
 
 import (
 	"EverythingSuckz/fsb/config"
+	"EverythingSuckz/fsb/internal/stats"
 	"context"
 	"fmt"
 	"os"
@@ -24,6 +25,7 @@ type Worker struct {
 	log    *zap.Logger
 	flood  *floodTracker
 	active atomic.Int32
+	total  atomic.Int32
 }
 
 // Release must be called once the stream is over
@@ -119,6 +121,7 @@ func (w *BotWorkers) next() *Worker {
 	w.index = best
 	worker := w.Bots[best]
 	worker.active.Add(1)
+	worker.total.Add(1)
 	w.log.Debug("Using worker", zap.Int("id", worker.ID), zap.Int("streams", worker.ActiveStreams()), zap.Duration("floodWait", bestWait))
 	return worker
 }
@@ -201,4 +204,20 @@ func startWorker(l *zap.Logger, botToken string, index int, flood *floodTracker)
 		return nil, err
 	}
 	return client, nil
+}
+
+func (w *BotWorkers) stats() []stats.Bot {
+	w.mut.Lock()
+	defer w.mut.Unlock()
+	bots := make([]stats.Bot, 0, len(w.Bots))
+	for _, b := range w.Bots {
+		bots = append(bots, stats.Bot{
+			Username:  b.Self.Username,
+			DC:        b.Client.Config().ThisDC,
+			Active:    b.ActiveStreams(),
+			Total:     int(b.total.Load()),
+			FloodWait: b.flood.remaining(),
+		})
+	}
+	return bots
 }

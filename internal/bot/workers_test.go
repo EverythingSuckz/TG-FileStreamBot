@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/celestix/gotgproto"
+	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 	"go.uber.org/zap"
 )
@@ -110,5 +112,28 @@ func TestBotsCanBeAddedAtTheSameTime(t *testing.T) {
 	}
 	if len(w.Bots) != 200 || len(ids) != 200 {
 		t.Errorf("got %d bots with %d different IDs, want 200", len(w.Bots), len(ids))
+	}
+}
+
+func TestBotStats(t *testing.T) {
+	w := newTestWorkers(2)
+	for _, b := range w.Bots {
+		b.Client = &gotgproto.Client{Client: telegram.NewClient(1, "hash", telegram.Options{})}
+	}
+	w.Bots[0].Self = &tg.User{Username: "one"}
+	w.Bots[1].Self = &tg.User{Username: "two"}
+	w.Bots[1].flood.limit(time.Minute)
+	w.next()
+	w.next().Release()
+
+	got := w.stats()
+	if len(got) != 2 {
+		t.Fatalf("got %d bots, want 2", len(got))
+	}
+	if b := got[0]; b.Username != "one" || b.Active != 1 || b.Total != 2 || b.FloodWait != 0 {
+		t.Errorf("wrong stats for the first bot: %+v", b)
+	}
+	if b := got[1]; b.Username != "two" || b.Active != 0 || b.Total != 0 || b.FloodWait < 50*time.Second {
+		t.Errorf("wrong stats for the second bot: %+v", b)
 	}
 }

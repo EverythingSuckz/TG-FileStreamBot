@@ -2,6 +2,8 @@ package routes
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -10,6 +12,7 @@ import (
 	"EverythingSuckz/fsb/config"
 	"EverythingSuckz/fsb/internal/bot"
 	"EverythingSuckz/fsb/internal/cache"
+	"EverythingSuckz/fsb/internal/stats"
 	"EverythingSuckz/fsb/internal/types"
 	"EverythingSuckz/fsb/internal/utils"
 
@@ -95,6 +98,7 @@ func TestStreamStopsWhenClientDisconnects(t *testing.T) {
 			server := httptest.NewServer(router)
 			defer server.CloseClientConnections()
 
+			requests, failed := stats.Requests()
 			ctx, disconnect := context.WithCancel(context.Background())
 			defer disconnect()
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/stream/1?hash="+hash, nil)
@@ -124,6 +128,92 @@ func TestStreamStopsWhenClientDisconnects(t *testing.T) {
 			}
 			if got := bot.Workers.Bots[0].ActiveStreams(); got != 0 {
 				t.Errorf("active streams = %d after disconnecting, want 0", got)
+			}
+			if r, f := stats.Requests(); r != requests+1 || f != failed {
+				t.Errorf("counted %d requests and %d failures, want 1 and 0", r-requests, f-failed)
+			}
+		})
+	}
+}
+
+// fileClient serves zeros and fails from the given offset on
+func fileClient(failFrom int64) *gotgproto.Client {
+	serve := telegram.MiddlewareFunc(func(tg.Invoker) telegram.InvokeFunc {
+		return func(_ context.Context, input bin.Encoder, output bin.Decoder) error {
+			req, ok := input.(*tg.UploadGetFileRequest)
+			if !ok || req.Offset >= failFrom {
+				return errors.New("failed")
+			}
+			output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: make([]byte, req.Limit)}
+			return nil
+		}
+	})
+	return &gotgproto.Client{
+		Client: telegram.NewClient(1, "hash", telegram.Options{Middlewares: []telegram.Middleware{serve}}),
+		Self:   &tg.User{ID: 1},
+	}
+}
+
+func TestRequestsAreCounted(t *testing.T) {
+	const size = 1 << 20
+	document := &types.File{Location: &tg.InputDocumentFileLocation{ID: 1}, FileSize: size, ID: 1}
+	photo := &types.File{Location: &tg.InputPhotoFileLocation{ID: 2}, ID: 2}
+	tests := []struct {
+		name     string
+		file     *types.File
+		failFrom int64
+		badHash  bool
+		failed   int64
+		bytes    int64
+	}{
+		{"full download", document, size, false, 0, size},
+		{"breaks halfway", document, size / 2, false, 1, size / 2},
+		{"photo", photo, size, false, 0, size},
+		{"wrong hash", document, size, true, 1, 0},
+	}
+
+	gin.SetMode(gin.TestMode)
+	utils.Logger = zap.NewNop()
+	config.ValueOf.HashLength = 6
+	config.ValueOf.StreamConcurrency = 4
+	config.ValueOf.StreamBufferCount = 8
+	config.ValueOf.StreamTimeoutSec = 30
+	config.ValueOf.StreamMaxRetries = 1
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cache.InitCache(zap.NewNop())
+			if err := cache.GetCache().Set("file:1:1", tt.file, 60); err != nil {
+				t.Fatal(err)
+			}
+			hash := "000000"
+			if !tt.badHash {
+				hash = utils.GetShortHash(utils.PackFile(tt.file.FileName, tt.file.FileSize, tt.file.MimeType, tt.file.ID))
+			}
+			client := fileClient(tt.failFrom)
+			bot.Workers.Init(zap.NewNop())
+			bot.Workers.Bots = nil
+			bot.Workers.AddDefaultClient(client, client.Self)
+			router := gin.New()
+			Load(zap.NewNop(), router)
+			server := httptest.NewServer(router)
+
+			requests, failed := stats.Requests()
+			served := stats.BytesServed()
+			res, err := http.Get(server.URL + "/stream/1?hash=" + hash)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = io.Copy(io.Discard, res.Body)
+			res.Body.Close()
+			server.Close()
+
+			r, f := stats.Requests()
+			if r-requests != 1 || f-failed != tt.failed {
+				t.Errorf("counted %d requests and %d failures, want 1 and %d", r-requests, f-failed, tt.failed)
+			}
+			if got := stats.BytesServed() - served; got != tt.bytes {
+				t.Errorf("counted %d bytes, want %d", got, tt.bytes)
 			}
 		})
 	}
