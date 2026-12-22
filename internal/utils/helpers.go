@@ -13,6 +13,7 @@ import (
 	"github.com/celestix/gotgproto"
 	"github.com/celestix/gotgproto/ext"
 	"github.com/celestix/gotgproto/storage"
+	"github.com/gotd/td/constant"
 	"github.com/gotd/td/tg"
 	"go.uber.org/zap"
 )
@@ -147,7 +148,10 @@ func FileFromMessage(ctx context.Context, client *gotgproto.Client, messageID in
 }
 
 func GetLogChannelPeer(ctx context.Context, api *tg.Client, peerStorage *storage.PeerStorage) (*tg.InputChannel, error) {
-	cachedInputPeer := peerStorage.GetInputPeerById(config.ValueOf.LogChannelID)
+	// channels are stored with the -100 prefix
+	var peerID constant.TDLibPeerID
+	peerID.Channel(config.ValueOf.LogChannelID)
+	cachedInputPeer := peerStorage.GetInputPeerById(int64(peerID))
 
 	switch peer := cachedInputPeer.(type) {
 	case *tg.InputPeerEmpty:
