@@ -24,6 +24,7 @@ func (e *allRoutes) LoadHome(r *Route) {
 	log = e.log.Named("Stream")
 	defer log.Info("Loaded stream route")
 	r.Engine.GET("/stream/:messageID", getStreamRoute)
+	r.Engine.HEAD("/stream/:messageID", getStreamRoute)
 }
 
 func getStreamRoute(ctx *gin.Context) {
