@@ -112,12 +112,18 @@ func TestStreamStopsWhenClientDisconnects(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("telegram was never called")
 			}
+			if got := bot.Workers.Bots[0].ActiveStreams(); got != 1 {
+				t.Errorf("active streams = %d while streaming, want 1", got)
+			}
 			disconnect()
 
 			select {
 			case <-finished:
 			case <-time.After(2 * time.Second):
 				t.Fatal("still running 2s after the client disconnected")
+			}
+			if got := bot.Workers.Bots[0].ActiveStreams(); got != 0 {
+				t.Errorf("active streams = %d after disconnecting, want 0", got)
 			}
 		})
 	}

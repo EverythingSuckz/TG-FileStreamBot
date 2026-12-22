@@ -18,15 +18,17 @@ import (
 	"golang.org/x/time/rate"
 )
 
-// floodWaitLogger logs every FLOOD_WAIT response
-type floodWaitLogger struct {
-	log *zap.Logger
+// floodWatcher logs and tracks every FLOOD_WAIT response
+type floodWatcher struct {
+	log     *zap.Logger
+	tracker *floodTracker
 }
 
-func (m floodWaitLogger) Handle(next tg.Invoker) telegram.InvokeFunc {
+func (m floodWatcher) Handle(next tg.Invoker) telegram.InvokeFunc {
 	return func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
 		err := next.Invoke(ctx, input, output)
 		if d, ok := tgerr.AsFloodWait(err); ok {
+			m.tracker.limit(d)
 			m.log.Warn("Telegram asked to wait",
 				zap.String("method", methodName(input)),
 				zap.Duration("wait", d),
@@ -46,9 +48,10 @@ func methodName(input bin.Encoder) string {
 
 // GetFloodMiddleware returns the flood handling used by all clients.
 // waiter goes first so that retries are logged and rate limited too.
-func GetFloodMiddleware(log *zap.Logger) []telegram.Middleware {
+func GetFloodMiddleware(log *zap.Logger, tracker *floodTracker) []telegram.Middleware {
 	return newFloodMiddleware(
 		log.Named("FloodWait"),
+		tracker,
 		uint(config.ValueOf.FloodWaitMaxRetries),
 		time.Duration(config.ValueOf.FloodWaitMaxWaitSec)*time.Second,
 		time.Duration(config.ValueOf.RateLimitIntervalMs)*time.Millisecond,
@@ -58,6 +61,7 @@ func GetFloodMiddleware(log *zap.Logger) []telegram.Middleware {
 
 func newFloodMiddleware(
 	log *zap.Logger,
+	tracker *floodTracker,
 	maxRetries uint,
 	maxWait time.Duration,
 	interval time.Duration,
@@ -69,7 +73,7 @@ func newFloodMiddleware(
 	limiter := ratelimit.New(rate.Every(interval), burst)
 	return []telegram.Middleware{
 		waiter,
-		floodWaitLogger{log: log},
+		floodWatcher{log: log, tracker: tracker},
 		limiter,
 	}
 }

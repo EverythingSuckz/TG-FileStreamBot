@@ -15,6 +15,8 @@ import (
 
 var Bot *gotgproto.Client
 
+var botFlood = new(floodTracker)
+
 func StartClient(log *zap.Logger) (*gotgproto.Client, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
@@ -32,7 +34,7 @@ func StartClient(log *zap.Logger) (*gotgproto.Client, error) {
 					sqlite.Open("fsb.session"),
 				),
 				DisableCopyright: true,
-				Middlewares:      GetFloodMiddleware(log),
+				Middlewares:      GetFloodMiddleware(log, botFlood),
 			},
 		)
 		resultChan <- struct {

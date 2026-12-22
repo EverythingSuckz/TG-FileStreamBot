@@ -45,6 +45,7 @@ func getStreamRoute(ctx *gin.Context) {
 	}
 
 	worker := bot.GetNextWorker()
+	defer worker.Release()
 
 	file, err := utils.TimeFuncWithResult(log, "FileFromMessage", func() (*types.File, error) {
 		return utils.FileFromMessage(reqCtx, worker.Client, messageID)

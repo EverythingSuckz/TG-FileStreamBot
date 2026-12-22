@@ -29,7 +29,7 @@ func TestFloodMiddlewareRetriesFloodWait(t *testing.T) {
 		return nil
 	})
 
-	mw := newFloodMiddleware(zap.NewNop(), 5, time.Minute, time.Millisecond, 1)
+	mw := newFloodMiddleware(zap.NewNop(), new(floodTracker), 5, time.Minute, time.Millisecond, 1)
 	if err := chain(mw, invoker).Invoke(context.Background(), &tg.HelpGetConfigRequest{}, nil); err != nil {
 		t.Fatalf("invoke returned error: %v", err)
 	}
@@ -45,7 +45,7 @@ func TestFloodMiddlewareHonoursMaxWait(t *testing.T) {
 		return tgerr.New(420, "FLOOD_WAIT_600")
 	})
 
-	mw := newFloodMiddleware(zap.NewNop(), 5, 10*time.Second, time.Millisecond, 1)
+	mw := newFloodMiddleware(zap.NewNop(), new(floodTracker), 5, 10*time.Second, time.Millisecond, 1)
 	err := chain(mw, invoker).Invoke(context.Background(), &tg.HelpGetConfigRequest{}, nil)
 	if err == nil {
 		t.Fatal("invoke returned nil, want error")
@@ -55,6 +55,29 @@ func TestFloodMiddlewareHonoursMaxWait(t *testing.T) {
 	}
 	if got := attempts.Load(); got != 1 {
 		t.Fatalf("attempts = %d, want 1", got)
+	}
+}
+
+func TestFloodMiddlewareTracksWait(t *testing.T) {
+	invoker := telegram.InvokeFunc(func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+		return tgerr.New(420, "FLOOD_WAIT_60")
+	})
+	tracker := new(floodTracker)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		mw := newFloodMiddleware(zap.NewNop(), tracker, 5, 2*time.Minute, time.Millisecond, 1)
+		_ = chain(mw, invoker).Invoke(ctx, &tg.HelpGetConfigRequest{}, nil)
+	}()
+	defer func() { cancel(); <-done }()
+
+	// must be known while the request is still waiting
+	for i := 0; i < 100 && tracker.remaining() == 0; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := tracker.remaining(); got < 50*time.Second || got > time.Minute {
+		t.Fatalf("remaining = %v, want about 1m", got)
 	}
 }
 

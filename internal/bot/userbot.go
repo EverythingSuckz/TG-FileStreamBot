@@ -31,7 +31,7 @@ func StartUserBot(l *zap.Logger) {
 		&gotgproto.ClientOpts{
 			Session:          sessionMaker.PyrogramSession(config.ValueOf.UserSession),
 			DisableCopyright: true,
-			Middlewares:      GetFloodMiddleware(log),
+			Middlewares:      GetFloodMiddleware(log, new(floodTracker)),
 		},
 	)
 	if err != nil {

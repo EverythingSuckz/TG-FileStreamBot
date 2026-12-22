@@ -22,6 +22,17 @@ type Worker struct {
 	Client *gotgproto.Client
 	Self   *tg.User
 	log    *zap.Logger
+	flood  *floodTracker
+	active atomic.Int32
+}
+
+// Release must be called once the stream is over
+func (w *Worker) Release() {
+	w.active.Add(-1)
+}
+
+func (w *Worker) ActiveStreams() int {
+	return int(w.active.Load())
 }
 
 func (w *Worker) String() string {
@@ -46,49 +57,69 @@ func (w *BotWorkers) Init(log *zap.Logger) {
 }
 
 func (w *BotWorkers) AddDefaultClient(client *gotgproto.Client, self *tg.User) {
-	if w.Bots == nil {
-		w.Bots = make([]*Worker, 0)
-	}
-	w.incStarting()
-	w.Bots = append(w.Bots, &Worker{
+	w.addBot(&Worker{
 		Client: client,
-		ID:     w.starting,
+		ID:     w.nextID(),
 		Self:   self,
 		log:    w.log,
+		flood:  botFlood,
 	})
 	w.log.Sugar().Info("Default bot loaded")
 }
 
-func (w *BotWorkers) incStarting() {
+func (w *BotWorkers) nextID() int {
 	w.mut.Lock()
 	defer w.mut.Unlock()
 	w.starting++
+	return w.starting
 }
 
-func (w *BotWorkers) Add(token string) (err error) {
-	w.incStarting()
-	var botID int = w.starting
-	client, err := startWorker(w.log, token, botID)
+func (w *BotWorkers) addBot(worker *Worker) {
+	w.mut.Lock()
+	defer w.mut.Unlock()
+	w.Bots = append(w.Bots, worker)
+}
+
+func (w *BotWorkers) Add(token string, botID int) (err error) {
+	flood := new(floodTracker)
+	client, err := startWorker(w.log, token, botID, flood)
 	if err != nil {
 		return err
 	}
 	w.log.Sugar().Infof("Bot @%s loaded with ID %d", client.Self.Username, botID)
-	w.Bots = append(w.Bots, &Worker{
+	w.addBot(&Worker{
 		Client: client,
 		ID:     botID,
 		Self:   client.Self,
 		log:    w.log,
+		flood:  flood,
 	})
 	return nil
 }
 
+// GetNextWorker picks a bot for a new stream, call Release when it's done
 func GetNextWorker() *Worker {
-	Workers.mut.Lock()
-	defer Workers.mut.Unlock()
-	index := (Workers.index + 1) % len(Workers.Bots)
-	Workers.index = index
-	worker := Workers.Bots[index]
-	Workers.log.Sugar().Debugf("Using worker %d", worker.ID)
+	return Workers.next()
+}
+
+// next picks the bot with the shortest flood wait, then the fewest streams
+func (w *BotWorkers) next() *Worker {
+	w.mut.Lock()
+	defer w.mut.Unlock()
+	var best, bestWait = 0, time.Duration(0)
+	for i := range w.Bots {
+		// start after the last used bot so that idle bots take turns
+		index := (w.index + 1 + i) % len(w.Bots)
+		wait := w.Bots[index].flood.remaining()
+		if i == 0 || wait < bestWait ||
+			(wait == bestWait && w.Bots[index].ActiveStreams() < w.Bots[best].ActiveStreams()) {
+			best, bestWait = index, wait
+		}
+	}
+	w.index = best
+	worker := w.Bots[best]
+	worker.active.Add(1)
+	w.log.Debug("Using worker", zap.Int("id", worker.ID), zap.Int("streams", worker.ActiveStreams()), zap.Duration("floodWait", bestWait))
 	return worker
 }
 
@@ -115,6 +146,8 @@ func StartWorkers(log *zap.Logger) (*BotWorkers, error) {
 
 	for i := 0; i < totalBots; i++ {
 		wg.Add(1)
+		// keeps each token on its own session file across restarts
+		botID := Workers.nextID()
 		go func(i int) {
 			defer wg.Done()
 
@@ -123,7 +156,7 @@ func StartWorkers(log *zap.Logger) (*BotWorkers, error) {
 
 			done := make(chan error, 1)
 			go func() {
-				err := Workers.Add(config.ValueOf.MultiTokens[i])
+				err := Workers.Add(config.ValueOf.MultiTokens[i], botID)
 				done <- err
 			}()
 
@@ -145,7 +178,7 @@ func StartWorkers(log *zap.Logger) (*BotWorkers, error) {
 	return Workers, nil
 }
 
-func startWorker(l *zap.Logger, botToken string, index int) (*gotgproto.Client, error) {
+func startWorker(l *zap.Logger, botToken string, index int, flood *floodTracker) (*gotgproto.Client, error) {
 	log := l.Named("Worker").Sugar()
 	log.Infof("Starting worker with index - %d", index)
 	var sessionType sessionMaker.SessionConstructor
@@ -161,7 +194,7 @@ func startWorker(l *zap.Logger, botToken string, index int) (*gotgproto.Client, 
 		&gotgproto.ClientOpts{
 			Session:          sessionType,
 			DisableCopyright: true,
-			Middlewares:      GetFloodMiddleware(log.Desugar()),
+			Middlewares:      GetFloodMiddleware(log.Desugar(), flood),
 		},
 	)
 	if err != nil {
