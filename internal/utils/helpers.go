@@ -87,6 +87,7 @@ func FileFromMedia(media tg.MessageMediaClass) (*types.File, error) {
 			FileName: fileName,
 			MimeType: document.MimeType,
 			ID:       document.ID,
+			DC:       document.DCID,
 		}, nil
 	case *tg.MessageMediaPhoto:
 		photo, ok := media.Photo.AsNotEmpty()
@@ -113,6 +114,7 @@ func FileFromMedia(media tg.MessageMediaClass) (*types.File, error) {
 			FileName: fmt.Sprintf("photo_%d.jpg", photo.GetID()),
 			MimeType: "image/jpeg",
 			ID:       photo.GetID(),
+			DC:       photo.GetDCID(),
 		}, nil
 	}
 	return nil, fmt.Errorf("unexpected type %T", media)

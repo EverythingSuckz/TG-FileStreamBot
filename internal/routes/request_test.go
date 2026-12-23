@@ -36,11 +36,11 @@ func movieServer(t *testing.T) (server *httptest.Server, data []byte, lookups *i
 	rand.New(rand.NewSource(1)).Read(data)
 	lookups = new(int)
 	movie := &tg.Document{
-		ID: 42, Size: movieSize, MimeType: "video/x-matroska",
+		ID: 42, Size: movieSize, MimeType: "video/x-matroska", DCID: 4,
 		Attributes: []tg.DocumentAttributeClass{&tg.DocumentAttributeFilename{FileName: "movie.mkv"}},
 	}
 	fake := telegram.MiddlewareFunc(func(tg.Invoker) telegram.InvokeFunc {
-		return func(_ context.Context, input bin.Encoder, output bin.Decoder) error {
+		return func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
 			switch req := input.(type) {
 			case *tg.ChannelsGetMessagesRequest:
 				*lookups++
@@ -50,6 +50,9 @@ func movieServer(t *testing.T) (server *httptest.Server, data []byte, lookups *i
 				}
 				output.(*tg.MessagesMessagesBox).Messages = &tg.MessagesChannelMessages{Messages: []tg.MessageClass{message}}
 			case *tg.UploadGetFileRequest:
+				if dc := bot.FileDC(ctx); dc != 4 {
+					t.Errorf("download was meant for data centre %d, want 4", dc)
+				}
 				end := min(req.Offset+int64(req.Limit), movieSize)
 				output.(*tg.UploadFileBox).File = &tg.UploadFile{Bytes: bytes.Clone(data[req.Offset:end])}
 			default:

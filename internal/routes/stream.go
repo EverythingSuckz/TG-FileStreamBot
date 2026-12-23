@@ -75,6 +75,8 @@ func getStreamRoute(ctx *gin.Context) {
 		return
 	}
 
+	reqCtx = bot.WithFileDC(reqCtx, file.DC)
+
 	// for photo messages
 	if file.FileSize == 0 {
 		res, err := worker.Client.API().UploadGetFile(reqCtx, &tg.UploadGetFileRequest{

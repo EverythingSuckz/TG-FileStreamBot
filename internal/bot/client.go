@@ -25,6 +25,7 @@ func StartClient(log *zap.Logger) (*gotgproto.Client, error) {
 		client *gotgproto.Client
 		err    error
 	})
+	direct := &directRoute{log: log.Named("Direct")}
 	go func(ctx context.Context) {
 		client, err := gotgproto.NewClient(
 			int(config.ValueOf.ApiID),
@@ -35,7 +36,7 @@ func StartClient(log *zap.Logger) (*gotgproto.Client, error) {
 					sqlite.Open("fsb.session"),
 				),
 				DisableCopyright: true,
-				Middlewares:      GetFloodMiddleware(log, botFlood),
+				Middlewares:      append(GetFloodMiddleware(log, botFlood), direct),
 			},
 		)
 		resultChan <- struct {
@@ -51,6 +52,7 @@ func StartClient(log *zap.Logger) (*gotgproto.Client, error) {
 		if result.err != nil {
 			return nil, result.err
 		}
+		direct.use(result.client)
 		stats.Bots = Workers.stats
 		commands.Load(log, result.client.Dispatcher)
 		log.Info("Client started", zap.String("username", result.client.Self.Username))

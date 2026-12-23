@@ -59,3 +59,18 @@ func TestIsClientDisconnectError(t *testing.T) {
 		}
 	}
 }
+
+func TestFileFromMediaKeepsDataCentre(t *testing.T) {
+	for name, media := range map[string]tg.MessageMediaClass{
+		"document": &tg.MessageMediaDocument{Document: &tg.Document{DCID: 4}},
+		"photo":    &tg.MessageMediaPhoto{Photo: &tg.Photo{DCID: 4, Sizes: []tg.PhotoSizeClass{&tg.PhotoSize{Type: "x"}}}},
+	} {
+		file, err := FileFromMedia(media)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if file.DC != 4 {
+			t.Errorf("%s: data centre = %d, want 4", name, file.DC)
+		}
+	}
+}

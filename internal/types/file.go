@@ -15,6 +15,7 @@ type File struct {
 	FileName string
 	MimeType string
 	ID       int64
+	DC       int
 }
 
 type HashableFileStruct struct {

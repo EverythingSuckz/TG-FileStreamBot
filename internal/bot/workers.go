@@ -190,6 +190,7 @@ func startWorker(l *zap.Logger, botToken string, index int, flood *floodTracker)
 	} else {
 		sessionType = sessionMaker.SimpleSession()
 	}
+	direct := &directRoute{log: log.Desugar().Named("Direct")}
 	client, err := gotgproto.NewClient(
 		int(config.ValueOf.ApiID),
 		config.ValueOf.ApiHash,
@@ -197,12 +198,13 @@ func startWorker(l *zap.Logger, botToken string, index int, flood *floodTracker)
 		&gotgproto.ClientOpts{
 			Session:          sessionType,
 			DisableCopyright: true,
-			Middlewares:      GetFloodMiddleware(log.Desugar(), flood),
+			Middlewares:      append(GetFloodMiddleware(log.Desugar(), flood), direct),
 		},
 	)
 	if err != nil {
 		return nil, err
 	}
+	direct.use(client)
 	return client, nil
 }
 
