@@ -1,0 +1,42 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # one for each system we release files for
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27"
+      - run: go vet ./...
+      - run: go test ./...
+      - name: Look for data races
+        if: matrix.os == 'ubuntu-latest'
+        run: go test -race ./...
+      - name: Upgrade an old version to the latest release
+        run: |
+          fsb="$RUNNER_TEMP/fsb$(go env GOEXE)"
+          go build -ldflags "-X main.versionString=3.0.0" -o "$fsb" ./cmd/fsb
+          old=$("$fsb" -v)
+          "$fsb" upgrade
+          new=$("$fsb" -v)
+          echo "$old -> $new"
+          [[ "$old" == *" 3.0.0" && "$new" != "$old" ]]
