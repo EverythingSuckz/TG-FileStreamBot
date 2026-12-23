@@ -93,8 +93,7 @@ func TestStreamReturnsExactRange(t *testing.T) {
 		{"inside one block", 100, 200},
 		{"exactly one block", 64 * kb, 128*kb - 1},
 		{"across a block edge", 64*kb - 1, 64 * kb},
-		{"unaligned, 256 KB blocks", mb + 7, 3*mb + 11},
-		{"unaligned, 512 KB blocks", mb + 7, 20*mb + 11},
+		{"unaligned, 256 KB blocks", mb + 7, 2*mb + 11},
 		{"unaligned, 1 MB blocks", 3*mb + 7, 39*mb + 11},
 		{"end of the file", 38*mb + 5, size - 1},
 		{"whole file", 0, size - 1},
@@ -120,7 +119,7 @@ func TestStreamRejectsInvalidRange(t *testing.T) {
 
 func TestStreamRetriesShortBlock(t *testing.T) {
 	const size = 5 << 20
-	for name, offset := range map[string]int64{"first": 0, "middle": 1 << 20, "last": size - 512<<10} {
+	for name, offset := range map[string]int64{"first": 0, "middle": 1 << 20, "last": 4 << 20} {
 		t.Run(name, func(t *testing.T) {
 			file := newFakeFile(size)
 			file.onRequest = func(_ context.Context, attempt int, o int64, block []byte) ([]byte, error) {
@@ -217,6 +216,71 @@ func TestStreamSendsFirstBlockWithoutWaitingForTheNext(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Error("the first block waited for the others")
+	}
+}
+
+func TestStreamStartsNextBlockWhenOneIsDone(t *testing.T) {
+	const fifth = 4 << 20
+	file := newFakeFile(20 << 20)
+	started := make(chan struct{})
+	file.onRequest = func(ctx context.Context, _ int, offset int64, block []byte) ([]byte, error) {
+		if offset == 0 {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		if offset == fifth {
+			close(started)
+		}
+		return block, nil
+	}
+	file.open(t, context.Background(), 0, 20<<20-1)
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Error("the fifth block waited for the first one")
+	}
+}
+
+func TestStreamLimitsBlocksAhead(t *testing.T) {
+	file := newFakeFile(100 << 20)
+	var mu sync.Mutex
+	var active, most int
+	file.onRequest = func(_ context.Context, _ int, _ int64, block []byte) ([]byte, error) {
+		mu.Lock()
+		active++
+		most = max(most, active)
+		mu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+		mu.Lock()
+		active--
+		mu.Unlock()
+		return block, nil
+	}
+	file.open(t, context.Background(), 0, 100<<20-1)
+	time.Sleep(300 * time.Millisecond)
+	if n := file.requests(); n != 12 {
+		t.Errorf("fetched %d blocks before anyone read, want 12 (8 buffered and 4 parallel)", n)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if most != 4 {
+		t.Errorf("%d blocks at once, want 4", most)
+	}
+}
+
+func TestStreamBlockSize(t *testing.T) {
+	const kb, mb = 1 << 10, 1 << 20
+	for size, want := range map[int64]int64{
+		100 * kb: 64 * kb,
+		1 * mb:   256 * kb,
+		2*mb - 1: 256 * kb,
+		2 * mb:   mb,
+		10 * mb:  mb,
+		100 * mb: mb,
+	} {
+		if got := calculateBlockSize(5*mb, 5*mb+size-1); got != want {
+			t.Errorf("%d KB range uses %d KB blocks, want %d KB", size/kb, got/kb, want/kb)
+		}
 	}
 }
 

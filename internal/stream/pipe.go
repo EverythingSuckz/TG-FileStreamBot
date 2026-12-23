@@ -22,10 +22,8 @@ func calculateBlockSize(start, end int64) int64 {
 	switch {
 	case size < 512*1024: // < 512KB
 		return 64 * 1024 // 64KB blocks
-	case size < 4*1024*1024: // < 4MB
+	case size < 2*1024*1024: // < 2MB
 		return 256 * 1024 // 256KB blocks
-	case size < 32*1024*1024: // < 32MB
-		return 512 * 1024 // 512KB blocks
 	default:
 		return 1024 * 1024 // 1MB blocks by default
 	}
@@ -49,7 +47,7 @@ type StreamPipe struct {
 	totalBytes int64
 
 	// prefetch pipeline
-	blockQueue chan []byte
+	blockQueue chan chan blockResult
 
 	// current read state
 	currentBlock []byte
@@ -88,7 +86,7 @@ func NewStreamPipe(
 		end:        end,
 		blockSize:  blockSize,
 		totalBytes: totalBytes,
-		blockQueue: make(chan []byte, config.ValueOf.StreamBufferCount),
+		blockQueue: make(chan chan blockResult, config.ValueOf.StreamBufferCount+config.ValueOf.StreamConcurrency),
 	}
 
 	// start prefetching in background
@@ -106,19 +104,12 @@ func (p *StreamPipe) Read(buf []byte) (n int, err error) {
 
 	// need a new block?
 	if p.blockOffset >= int64(len(p.currentBlock)) {
-		select {
-		case block, ok := <-p.blockQueue:
-			if !ok {
-				if p.bytesRead >= p.totalBytes {
-					return 0, io.EOF
-				}
-				return 0, ErrPipeDrained
-			}
-			p.currentBlock = block
-			p.blockOffset = 0
-		case <-p.ctx.Done():
-			return 0, p.ctx.Err()
+		block, err := p.nextBlock()
+		if err != nil {
+			return 0, err
 		}
+		p.currentBlock = block
+		p.blockOffset = 0
 	}
 
 	// copy available data
@@ -144,84 +135,70 @@ type blockResult struct {
 	err  error
 }
 
-// prefetch runs in a goroutine, fetching blocks concurrently and sending to blockQueue.
-// each block is pushed to the reader as soon as it's ready (in order), rather than
-// waiting for the entire batch to complete — this minimizes time-to-first-byte.
+// nextBlock waits for the next block in order.
+func (p *StreamPipe) nextBlock() ([]byte, error) {
+	var result chan blockResult
+	select {
+	case next, ok := <-p.blockQueue:
+		if !ok {
+			return nil, ErrPipeDrained
+		}
+		result = next
+	case <-p.ctx.Done():
+		return nil, p.ctx.Err()
+	}
+
+	select {
+	case res := <-result:
+		if res.err != nil {
+			if p.ctx.Err() == nil {
+				p.log.Error("block download failed", zap.Error(res.err))
+			}
+			p.cancel()
+			return nil, ErrPipeDrained
+		}
+		return res.data, nil
+	case <-p.ctx.Done():
+		return nil, p.ctx.Err()
+	}
+}
+
+// prefetch queues the blocks in order and starts a new one as soon as another is done.
 func (p *StreamPipe) prefetch() {
 	defer close(p.blockQueue)
 
-	// calc block boundaries
 	alignedStart := p.start - (p.start % p.blockSize)
-	leftTrim := p.start - alignedStart
-	rightTrim := (p.end % p.blockSize) + 1
-	totalBlocks := int((p.end - alignedStart + p.blockSize) / p.blockSize)
+	totalBlocks := (p.end-alignedStart)/p.blockSize + 1
+	slots := make(chan struct{}, config.ValueOf.StreamConcurrency)
 
-	currentBlock := 0
-	offset := alignedStart
-
-	for currentBlock < totalBlocks {
-		// check for cancellation
+	for n := range totalBlocks {
+		result := make(chan blockResult, 1)
 		select {
+		case p.blockQueue <- result:
 		case <-p.ctx.Done():
 			return
-		default:
 		}
-
-		// fetch a batch of blocks concurrently, each with its own result channel
-		batchSize := min(config.ValueOf.StreamConcurrency, totalBlocks-currentBlock)
-		results := make([]chan blockResult, batchSize)
-
-		for i := range batchSize {
-			results[i] = make(chan blockResult, 1)
-			go func(idx int) {
-				blockNum := currentBlock + idx
-				blockOffset := offset + int64(idx)*p.blockSize
-
-				needed := p.blockSize
-				if blockNum == totalBlocks-1 {
-					needed = rightTrim
-				}
-
-				data, err := p.downloadBlockWithRetry(blockOffset, needed)
-				if err != nil {
-					results[idx] <- blockResult{err: err}
-					return
-				}
-
-				// trim first/last block to exact range
-				data = data[:needed]
-				if blockNum == 0 {
-					data = data[leftTrim:]
-				}
-
-				results[idx] <- blockResult{data: data}
-			}(i)
+		select {
+		case slots <- struct{}{}:
+		case <-p.ctx.Done():
+			return
 		}
-
-		// drain results in order — block 0 is sent to reader as soon as it's ready,
-		// without waiting for blocks 1, 2, 3 to finish
-		for i := range batchSize {
-			select {
-			case res := <-results[i]:
-				if res.err != nil {
-					if p.ctx.Err() == nil {
-						p.log.Error("block download failed", zap.Error(res.err))
-					}
-					return
-				}
-				select {
-				case p.blockQueue <- res.data:
-				case <-p.ctx.Done():
-					return
-				}
-			case <-p.ctx.Done():
-				return
-			}
-		}
-
-		currentBlock += batchSize
-		offset += p.blockSize * int64(batchSize)
+		go func() {
+			defer func() { <-slots }()
+			data, err := p.fetch(alignedStart + n*p.blockSize)
+			result <- blockResult{data: data, err: err}
+		}()
 	}
+}
+
+// fetch downloads the block at offset and cuts it to the requested range.
+func (p *StreamPipe) fetch(offset int64) ([]byte, error) {
+	needed := min(p.blockSize, p.end-offset+1)
+	data, err := p.downloadBlockWithRetry(offset, needed)
+	if err != nil {
+		return nil, err
+	}
+	return data[max(0, p.start-offset):needed], nil
 }
 
 // downloadBlockWithRetry fetches a block with exponential backoff retry.
