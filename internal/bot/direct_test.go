@@ -293,3 +293,31 @@ func TestDirectRequestsKeepFloodHandling(t *testing.T) {
 		f.check(t, 2, 0, 1)
 	})
 }
+
+func TestConnectAhead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeRoutes(nil)
+		f.route.connectAhead(tg.Config{DCOptions: []tg.DCOption{
+			{ID: 2}, // the bot is here already
+			{ID: 4},
+			{ID: 4, Ipv6: true},
+			{ID: 5, MediaOnly: true},
+			{ID: 5},
+			{ID: 203, CDN: true}, // bots can't log in to these
+		}})
+		synctest.Wait()
+		f.check(t, 0, 0, 2)
+
+		// downloads use the connections that are being made
+		start := time.Now()
+		for _, dc := range []int{4, 5} {
+			if err := f.invoker().Invoke(WithFileDC(context.Background(), dc), getFile, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if took := time.Since(start); took != time.Second {
+			t.Errorf("waited %v, want only the 1s it takes to connect", took)
+		}
+		f.check(t, 2, 0, 2)
+	})
+}

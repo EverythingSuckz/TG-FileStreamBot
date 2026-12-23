@@ -53,6 +53,7 @@ type directDC struct {
 
 // use must be called once the client has started
 func (d *directRoute) use(client *gotgproto.Client) {
+	defer d.connectAhead(client.Config())
 	d.mut.Lock()
 	defer d.mut.Unlock()
 	d.home = func() int { return client.Config().ThisDC }
@@ -60,6 +61,15 @@ func (d *directRoute) use(client *gotgproto.Client) {
 		// gotd loses a connection if a viewer leaves while it's being made,
 		// with a limit here the pool would run out, slots limits it instead
 		return client.Client.DC(ctx, dc, 0)
+	}
+}
+
+// connectAhead saves the first viewer of a file elsewhere from waiting for the connection
+func (d *directRoute) connectAhead(cfg tg.Config) {
+	for _, dc := range cfg.DCOptions {
+		if !dc.CDN {
+			d.get(dc.ID)
+		}
 	}
 }
 
