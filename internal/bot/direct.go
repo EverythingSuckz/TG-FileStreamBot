@@ -126,6 +126,11 @@ func (d *directRoute) Handle(next tg.Invoker) telegram.InvokeFunc {
 		if tgerr.Is(err, "FILE_MIGRATE") {
 			return next.Invoke(ctx, input, output)
 		}
+		// without an answer telegram hung up, trying again here often ends the same way
+		if _, answered := tgerr.As(err); err != nil && !answered && ctx.Err() == nil {
+			d.log.Debug("Telegram hung up, using the slower way", zap.Int("dc", id), zap.Error(err))
+			return next.Invoke(ctx, input, output)
+		}
 		return err
 	}
 }

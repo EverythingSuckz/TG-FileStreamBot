@@ -232,6 +232,7 @@ func TestDirectRouteGivesUpOnStuckConnection(t *testing.T) {
 
 func TestDirectRouteErrors(t *testing.T) {
 	lost := errors.New("connection lost")
+	refused := tgerr.New(400, "LOCATION_INVALID")
 	tests := []struct {
 		name    string
 		err     error
@@ -242,7 +243,8 @@ func TestDirectRouteErrors(t *testing.T) {
 		{"file is somewhere else", tgerr.New(303, "FILE_MIGRATE_4"), nil, 1, 1},
 		{"login is gone", tgerr.New(401, "AUTH_KEY_UNREGISTERED"), nil, 1, 2},
 		{"connection is over", errors.Join(errConnectionOver, lost), nil, 1, 2},
-		{"anything else", lost, lost, 0, 1},
+		{"telegram hung up", lost, nil, 1, 1},
+		{"telegram refused", refused, refused, 0, 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -269,6 +271,21 @@ func TestDirectRouteErrors(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestCutDownloadDoesNotGoOnAfterTheViewerLeft(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeRoutes(nil)
+		ctx, cancel := context.WithCancel(WithFileDC(context.Background(), 5))
+		f.reply = func(int32) error {
+			cancel()
+			return ctx.Err()
+		}
+		if err := f.invoker().Invoke(ctx, getFile, nil); !errors.Is(err, context.Canceled) {
+			t.Errorf("error = %v, want %v", err, context.Canceled)
+		}
+		f.check(t, 1, 0, 1)
+	})
 }
 
 func TestDirectRouteLimitsRequestsAtOnce(t *testing.T) {
@@ -423,8 +440,8 @@ func TestWornOutConnectionIsReplacedInTheBackground(t *testing.T) {
 			}
 		})
 		time.Sleep(2 * time.Second)
-		if err := f.invoker().Invoke(ctx, getFile, nil); !errors.Is(err, errLoginWorn) {
-			t.Fatalf("error = %v", err)
+		if err := f.invoker().Invoke(ctx, getFile, nil); err != nil {
+			t.Fatalf("the cut download failed: %v", err)
 		}
 		start := time.Now()
 		for range 5 {
@@ -436,7 +453,7 @@ func TestWornOutConnectionIsReplacedInTheBackground(t *testing.T) {
 			t.Errorf("viewers waited %v for the new login", took)
 		}
 		time.Sleep(2 * time.Second)
-		f.check(t, 7, 0, 2)
+		f.check(t, 7, 1, 2)
 		f.mut.Lock()
 		defer f.mut.Unlock()
 		if len(f.dcs) != 2 {
