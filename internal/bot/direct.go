@@ -2,13 +2,18 @@ package bot
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync"
 	"time"
+
+	"EverythingSuckz/fsb/config"
 
 	"github.com/celestix/gotgproto"
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/auth"
+	"github.com/gotd/td/telegram/dcs"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 	"go.uber.org/zap"
@@ -19,6 +24,9 @@ const (
 	directOpenTimeout = 10 * time.Second
 	directRetryDelay  = time.Minute
 )
+
+// aheadTurns limits how many bots connect ahead at once, each new login takes about half a second of CPU
+var aheadTurns = make(chan struct{}, 4)
 
 type fileDCKey struct{}
 
@@ -45,32 +53,48 @@ type directRoute struct {
 }
 
 type directDC struct {
-	ready    chan struct{} // closed once opening is over
-	conn     telegram.CloseInvoker
-	failedAt time.Time
-	slots    chan struct{}
+	ready   chan struct{} // closed once opening is over
+	conn    telegram.CloseInvoker
+	retryAt time.Time // only set if it failed
+	slots   chan struct{}
 }
 
-// use must be called once the client has started
-func (d *directRoute) use(client *gotgproto.Client) {
+// use must be called once the client has started, logins are saved next to sessionFile
+func (d *directRoute) use(client *gotgproto.Client, sessionFile string) {
 	defer d.connectAhead(client.Config())
 	d.mut.Lock()
 	defer d.mut.Unlock()
 	d.home = func() int { return client.Config().ThisDC }
-	d.open = func(ctx context.Context, dc int) (telegram.CloseInvoker, error) {
-		// gotd loses a connection if a viewer leaves while it's being made,
-		// with a limit here the pool would run out, slots limits it instead
-		return client.Client.DC(ctx, dc, 0)
+	logins := &dcLogins{
+		appID:   int(config.ValueOf.ApiID),
+		appHash: config.ValueOf.ApiHash,
+		options: telegram.Options{DCList: dcs.List{Options: client.Config().DCOptions}},
+		main:    client.API(),
+		path: func(dc int) string {
+			if sessionFile == "" {
+				return ""
+			}
+			return fmt.Sprintf("%s-%d-dc%d", sessionFile, client.Self.ID, dc)
+		},
 	}
+	d.open = logins.open
 }
 
-// connectAhead saves the first viewer of a file elsewhere from waiting for the connection
+// connectAhead saves the first viewer of a file elsewhere from waiting for the connection.
+// It's one at a time for each bot, viewers don't wait for their turn.
 func (d *directRoute) connectAhead(cfg tg.Config) {
-	for _, dc := range cfg.DCOptions {
-		if !dc.CDN {
-			d.get(dc.ID)
+	go func() {
+		for _, option := range cfg.DCOptions {
+			if option.CDN {
+				continue
+			}
+			aheadTurns <- struct{}{}
+			if dc := d.get(option.ID); dc != nil {
+				<-dc.ready
+			}
+			<-aheadTurns
 		}
-	}
+	}()
 }
 
 func (d *directRoute) Handle(next tg.Invoker) telegram.InvokeFunc {
@@ -92,9 +116,12 @@ func (d *directRoute) Handle(next tg.Invoker) telegram.InvokeFunc {
 			return next.Invoke(ctx, input, output)
 		}
 		err := dc.invoke(ctx, input, output)
-		if auth.IsUnauthorized(err) {
+		if auth.IsUnauthorized(err) || errors.Is(err, errConnectionOver) {
 			d.forget(id, dc)
 			return next.Invoke(ctx, input, output)
+		}
+		if errors.Is(err, errLoginWorn) {
+			d.renew(dc)
 		}
 		if tgerr.Is(err, "FILE_MIGRATE") {
 			return next.Invoke(ctx, input, output)
@@ -121,14 +148,14 @@ func (d *directRoute) get(id int) *directDC {
 		return nil
 	}
 	old, ok := d.dcs[id]
-	if ok && (old.failedAt.IsZero() || time.Since(old.failedAt) < directRetryDelay) {
+	if ok && (old.retryAt.IsZero() || time.Now().Before(old.retryAt)) {
 		return old
 	}
 	dc := &directDC{ready: make(chan struct{}), slots: make(chan struct{}, directConnections)}
 	go d.connect(id, dc, d.open)
 	if ok {
 		// nobody waits for another try, connect replaces old if it works
-		old.failedAt = time.Now()
+		old.retryAt = time.Now().Add(directRetryDelay)
 		return old
 	}
 	if d.dcs == nil {
@@ -148,13 +175,38 @@ func (d *directRoute) connect(id int, dc *directDC, open func(context.Context, i
 	d.mut.Lock()
 	defer d.mut.Unlock()
 	if err != nil {
-		dc.failedAt = time.Now()
+		wait, _ := tgerr.AsFloodWait(err)
+		dc.retryAt = time.Now().Add(max(wait, directRetryDelay))
+		if old := d.dcs[id]; old != nil {
+			old.retryAt = dc.retryAt
+		}
 		d.log.Warn("Can't connect to the data centre, using the slower way", zap.Int("dc", id), zap.Error(err))
 		return
 	}
 	dc.conn = conn
+	if old := d.dcs[id]; old != nil && old != dc && old.conn != nil {
+		go old.close()
+	}
 	d.dcs[id] = dc
 	d.log.Debug("Connected to data centre", zap.Int("dc", id), zap.Duration("took", time.Since(start)))
+}
+
+// renew lets the next download start a new connection, dc is used until that's ready
+func (d *directRoute) renew(dc *directDC) {
+	d.mut.Lock()
+	defer d.mut.Unlock()
+	dc.retryAt = time.Now()
+}
+
+// close waits for the downloads that still use dc
+func (dc *directDC) close() {
+	for range directConnections {
+		dc.slots <- struct{}{}
+	}
+	dc.conn.Close()
+	for range directConnections {
+		<-dc.slots
+	}
 }
 
 func (d *directRoute) forget(id int, dc *directDC) {

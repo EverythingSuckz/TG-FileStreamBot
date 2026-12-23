@@ -164,7 +164,7 @@ func TestDirectRouteFallsBackWhenItCannotConnect(t *testing.T) {
 
 		// it tries again later, without keeping viewers waiting
 		for i := range int32(2) {
-			time.Sleep(directRetryDelay)
+			time.Sleep(directRetryDelay + time.Second)
 			for range 3 {
 				if took := request(); took != 0 {
 					t.Errorf("waited %v for another try", took)
@@ -174,7 +174,7 @@ func TestDirectRouteFallsBackWhenItCannotConnect(t *testing.T) {
 			f.check(t, 0, 6+3*i, 2+i)
 		}
 
-		time.Sleep(directRetryDelay)
+		time.Sleep(directRetryDelay + time.Second)
 		f.mut.Lock()
 		f.openErr = nil
 		f.mut.Unlock()
@@ -182,6 +182,33 @@ func TestDirectRouteFallsBackWhenItCannotConnect(t *testing.T) {
 		time.Sleep(2 * time.Second)
 		request()
 		f.check(t, 1, 10, 4)
+	})
+}
+
+func TestDirectRouteWaitsAsLongAsTelegramAsks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeRoutes(tgerr.New(420, "FLOOD_WAIT_1200"))
+		ctx := WithFileDC(context.Background(), 5)
+		for range 19 {
+			if err := f.invoker().Invoke(ctx, getFile, nil); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Minute)
+		}
+		f.check(t, 0, 19, 1)
+		time.Sleep(2 * time.Minute)
+		if err := f.invoker().Invoke(ctx, getFile, nil); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Second)
+		f.check(t, 0, 20, 2)
+		for range 19 {
+			if err := f.invoker().Invoke(ctx, getFile, nil); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Minute)
+		}
+		f.check(t, 0, 39, 2)
 	})
 }
 
@@ -214,6 +241,7 @@ func TestDirectRouteErrors(t *testing.T) {
 	}{
 		{"file is somewhere else", tgerr.New(303, "FILE_MIGRATE_4"), nil, 1, 1},
 		{"login is gone", tgerr.New(401, "AUTH_KEY_UNREGISTERED"), nil, 1, 2},
+		{"connection is over", errors.Join(errConnectionOver, lost), nil, 1, 2},
 		{"anything else", lost, lost, 0, 1},
 	}
 	for _, tt := range tests {
@@ -296,6 +324,7 @@ func TestDirectRequestsKeepFloodHandling(t *testing.T) {
 
 func TestConnectAhead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		aheadTurns = make(chan struct{}, 4)
 		f := newFakeRoutes(nil)
 		f.route.connectAhead(tg.Config{DCOptions: []tg.DCOption{
 			{ID: 2}, // the bot is here already
@@ -305,19 +334,124 @@ func TestConnectAhead(t *testing.T) {
 			{ID: 5},
 			{ID: 203, CDN: true}, // bots can't log in to these
 		}})
-		synctest.Wait()
+		time.Sleep(3 * time.Second)
 		f.check(t, 0, 0, 2)
 
-		// downloads use the connections that are being made
+		// downloads use the connections that were made
 		start := time.Now()
 		for _, dc := range []int{4, 5} {
 			if err := f.invoker().Invoke(WithFileDC(context.Background(), dc), getFile, nil); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if took := time.Since(start); took != time.Second {
-			t.Errorf("waited %v, want only the 1s it takes to connect", took)
+		if took := time.Since(start); took != 0 {
+			t.Errorf("waited %v, want no wait", took)
 		}
 		f.check(t, 2, 0, 2)
+	})
+}
+
+func TestConnectAheadDoesNotOverloadTheServer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		aheadTurns = make(chan struct{}, 4)
+		var now, most, opened atomic.Int32
+		cfg := tg.Config{DCOptions: []tg.DCOption{{ID: 1}, {ID: 2}, {ID: 3}, {ID: 4}, {ID: 5}}}
+		var bots []*fakeRoutes
+		for range 20 {
+			f := newFakeRoutes(nil)
+			open := f.route.open
+			f.route.open = func(ctx context.Context, dc int) (telegram.CloseInvoker, error) {
+				most.Store(max(most.Load(), now.Add(1)))
+				defer now.Add(-1)
+				opened.Add(1)
+				return open(ctx, dc)
+			}
+			bots = append(bots, f)
+			f.route.connectAhead(cfg)
+		}
+		time.Sleep(1500 * time.Millisecond)
+		if n := most.Load(); n != 4 {
+			t.Errorf("%d connections were made at once, want 4", n)
+		}
+
+		// a viewer doesn't wait in line, this only takes the second it needs
+		start := time.Now()
+		if err := bots[19].invoker().Invoke(WithFileDC(context.Background(), 5), getFile, nil); err != nil {
+			t.Fatal(err)
+		}
+		if took := time.Since(start); took != time.Second {
+			t.Errorf("the viewer waited %v", took)
+		}
+
+		time.Sleep(time.Minute)
+		if n := opened.Load(); n != 80 {
+			t.Errorf("%d connections, want 80", n)
+		}
+	})
+}
+
+func TestConnectAheadUsesOneTurnForEachBot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		aheadTurns = make(chan struct{}, 4)
+		f := newFakeRoutes(nil)
+		f.route.connectAhead(tg.Config{DCOptions: []tg.DCOption{{ID: 1}, {ID: 3}, {ID: 4}, {ID: 5}}})
+		for i := range int32(4) {
+			time.Sleep(500 * time.Millisecond)
+			f.check(t, 0, 0, i+1)
+			time.Sleep(500 * time.Millisecond)
+		}
+	})
+}
+
+func TestWornOutConnectionIsReplacedInTheBackground(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeRoutes(nil)
+		f.reply = func(n int32) error {
+			switch n {
+			case 1:
+				time.Sleep(10 * time.Second) // a long download on the old connection
+			case 2:
+				return errors.Join(errLoginWorn, errors.New("cut"))
+			}
+			return nil
+		}
+		ctx := WithFileDC(context.Background(), 5)
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			if err := f.invoker().Invoke(ctx, getFile, nil); err != nil {
+				t.Errorf("the long download failed: %v", err)
+			}
+		})
+		time.Sleep(2 * time.Second)
+		if err := f.invoker().Invoke(ctx, getFile, nil); !errors.Is(err, errLoginWorn) {
+			t.Fatalf("error = %v", err)
+		}
+		start := time.Now()
+		for range 5 {
+			if err := f.invoker().Invoke(ctx, getFile, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if took := time.Since(start); took != 0 {
+			t.Errorf("viewers waited %v for the new login", took)
+		}
+		time.Sleep(2 * time.Second)
+		f.check(t, 7, 0, 2)
+		f.mut.Lock()
+		defer f.mut.Unlock()
+		if len(f.dcs) != 2 {
+			t.Fatal("no new connection")
+		}
+		if f.dcs[0].closed.Load() {
+			t.Error("closed while it was still downloading")
+		}
+		wg.Wait()
+		synctest.Wait()
+		if !f.dcs[0].closed.Load() || f.dcs[1].closed.Load() {
+			t.Error("want only the old connection closed")
+		}
+		if d := f.route.get(5); d.conn != telegram.CloseInvoker(f.dcs[1]) {
+			t.Error("the old connection is still used")
+		}
 	})
 }

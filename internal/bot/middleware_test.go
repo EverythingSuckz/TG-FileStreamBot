@@ -81,6 +81,23 @@ func TestFloodMiddlewareTracksWait(t *testing.T) {
 	}
 }
 
+func TestLoginLimitIsNotTheBotsLimit(t *testing.T) {
+	invoker := telegram.InvokeFunc(func(context.Context, bin.Encoder, bin.Decoder) error {
+		return tgerr.New(420, "FLOOD_WAIT_60")
+	})
+	tracker := new(floodTracker)
+	mw := newFloodMiddleware(zap.NewNop(), tracker, 5, 5*time.Minute, time.Millisecond, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	err := chain(mw, invoker).Invoke(ctx, &tg.AuthExportAuthorizationRequest{DCID: 5}, nil)
+	if wait, _ := tgerr.AsFloodWait(err); wait != time.Minute {
+		t.Errorf("error = %v, want to know the wait at once", err)
+	}
+	if got := tracker.remaining(); got != 0 {
+		t.Errorf("the bot is skipped for %v, it can still send files", got)
+	}
+}
+
 func TestMethodName(t *testing.T) {
 	if got := methodName(&tg.MessagesForwardMessagesRequest{}); got != "MessagesForwardMessages" {
 		t.Fatalf("methodName = %q", got)

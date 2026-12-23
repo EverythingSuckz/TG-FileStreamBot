@@ -18,6 +18,8 @@ var Bot *gotgproto.Client
 
 var botFlood = new(floodTracker)
 
+const sessionFile = "fsb.session"
+
 func StartClient(log *zap.Logger) (*gotgproto.Client, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
@@ -33,7 +35,7 @@ func StartClient(log *zap.Logger) (*gotgproto.Client, error) {
 			gotgproto.ClientTypeBot(config.ValueOf.BotToken),
 			&gotgproto.ClientOpts{
 				Session: sessionMaker.SqlSession(
-					sqlite.Open("fsb.session"),
+					sqlite.Open(sessionFile),
 				),
 				DisableCopyright: true,
 				Middlewares:      append(GetFloodMiddleware(log, botFlood), direct),
@@ -52,7 +54,7 @@ func StartClient(log *zap.Logger) (*gotgproto.Client, error) {
 		if result.err != nil {
 			return nil, result.err
 		}
-		direct.use(result.client)
+		direct.use(result.client, sessionFile)
 		stats.Bots = Workers.stats
 		commands.Load(log, result.client.Dispatcher)
 		log.Info("Client started", zap.String("username", result.client.Self.Username))

@@ -38,6 +38,22 @@ func (m floodWatcher) Handle(next tg.Invoker) telegram.InvokeFunc {
 	}
 }
 
+// exceptLogins leaves out logins to other data centres.
+// They have their own limit, the bot can still send files when it's reached.
+type exceptLogins struct {
+	telegram.Middleware
+}
+
+func (m exceptLogins) Handle(next tg.Invoker) telegram.InvokeFunc {
+	handle := m.Middleware.Handle(next)
+	return func(ctx context.Context, input bin.Encoder, output bin.Decoder) error {
+		if _, ok := input.(*tg.AuthExportAuthorizationRequest); ok {
+			return next.Invoke(ctx, input, output)
+		}
+		return handle(ctx, input, output)
+	}
+}
+
 // methodName: *tg.MessagesForwardMessagesRequest -> MessagesForwardMessages
 func methodName(input bin.Encoder) string {
 	name := fmt.Sprintf("%T", input)
@@ -72,8 +88,8 @@ func newFloodMiddleware(
 		WithMaxWait(maxWait)
 	limiter := ratelimit.New(rate.Every(interval), burst)
 	return []telegram.Middleware{
-		waiter,
-		floodWatcher{log: log, tracker: tracker},
+		exceptLogins{waiter},
+		exceptLogins{floodWatcher{log: log, tracker: tracker}},
 		limiter,
 	}
 }

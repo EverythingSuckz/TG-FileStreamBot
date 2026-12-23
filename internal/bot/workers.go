@@ -185,8 +185,10 @@ func startWorker(l *zap.Logger, botToken string, index int, flood *floodTracker)
 	log := l.Named("Worker").Sugar()
 	log.Infof("Starting worker with index - %d", index)
 	var sessionType sessionMaker.SessionConstructor
+	var sessionFile string
 	if config.ValueOf.UseSessionFile {
-		sessionType = sessionMaker.SqlSession(sqlite.Open(fmt.Sprintf("sessions/worker-%d.session", index)))
+		sessionFile = fmt.Sprintf("sessions/worker-%d.session", index)
+		sessionType = sessionMaker.SqlSession(sqlite.Open(sessionFile))
 	} else {
 		sessionType = sessionMaker.SimpleSession()
 	}
@@ -204,7 +206,7 @@ func startWorker(l *zap.Logger, botToken string, index int, flood *floodTracker)
 	if err != nil {
 		return nil, err
 	}
-	direct.use(client)
+	direct.use(client, sessionFile)
 	return client, nil
 }
 
