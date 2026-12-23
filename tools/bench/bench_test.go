@@ -354,6 +354,23 @@ func TestWorkspaceUsesCopiesAndItsOwnPort(t *testing.T) {
 	}
 }
 
+func TestInstallReplacesTheLastVersion(t *testing.T) {
+	dir := t.TempDir()
+	installed := filepath.Join(dir, "bin", "fsb.exe")
+	for _, version := range []string{"the first version", "the second"} {
+		binary := filepath.Join(dir, "build")
+		if err := os.WriteFile(binary, []byte(version), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := install(binary, installed); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(installed); err != nil || string(got) != version {
+			t.Errorf("installed %q, %v, want %q", got, err, version)
+		}
+	}
+}
+
 func TestPlanStaysInsideTheFile(t *testing.T) {
 	for seed := range int64(200) {
 		for _, sc := range plan(rand.New(rand.NewSource(seed)), minFileSize) {

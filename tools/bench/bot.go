@@ -71,7 +71,27 @@ func removeDir(dir string) {
 	fmt.Fprintf(os.Stderr, "delete %s yourself, it has copies of your session files: %v\n", dir, err)
 }
 
+// install retries because Windows keeps the last version locked for a moment after it ends
+func install(binary, path string) error {
+	data, err := os.ReadFile(binary)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	for range 20 {
+		if err = os.WriteFile(path, data, 0o700); err == nil {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return err
+}
+
+// bot runs every version from the same path, Windows Firewall asks again for each new one
 func bot(name, binary, envFile, link, logDir string) target {
+	installed := filepath.Join(filepath.Dir(logDir), "bin", "fsb.exe")
 	return target{name: name, start: func(ctx context.Context, round int) (string, func() logCounts, error) {
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -89,7 +109,12 @@ func bot(name, binary, envFile, link, logDir string) target {
 			removeDir(dir)
 			return "", nil, err
 		}
-		cmd := exec.CommandContext(ctx, binary, "run")
+		if err := install(binary, installed); err != nil {
+			logFile.Close()
+			removeDir(dir)
+			return "", nil, err
+		}
+		cmd := exec.CommandContext(ctx, installed, "run")
 		cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dir, vars, logFile, logFile
 		if err := cmd.Start(); err != nil {
 			logFile.Close()
