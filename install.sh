@@ -671,12 +671,8 @@ main() {
             mkdir -p "$ENV_DIR" 2>/dev/null || sudo mkdir -p "$ENV_DIR"
         fi
         
-        local env_branch="main"
-        if [[ "$WANT_PRERELEASE" == "yes" ]]; then
-            env_branch="dev"
-        fi
-        
-        local env_url="https://raw.githubusercontent.com/${REPO}/refs/heads/${env_branch}/fsb.sample.env"
+        # from the same version, not main
+        local env_url="https://raw.githubusercontent.com/${REPO}/refs/tags/${TARGET_VER}/fsb.sample.env"
         local dl_env
         dl_env="$(mktempdir)/fsb.sample.env"
         

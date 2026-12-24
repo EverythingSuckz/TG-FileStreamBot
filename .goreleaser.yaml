@@ -47,11 +47,11 @@ dockers_v2:
       "org.opencontainers.image.version": "{{.Version}}"
       "org.opencontainers.image.description": "A high-performance Telegram File Streamer Bot written in Go. Stream files directly from Telegram to your download manager or media player with extreme efficiency."
       "org.opencontainers.image.source": "{{.GitURL}}"
-    
-    retry:
-      attempts: 5
-      delay: 10s
-      max_delay: 10s
+
+retry:
+  attempts: 5
+  delay: 10s
+  max_delay: 10s
 
 archives:
   - formats: ["tar.gz"]
@@ -59,6 +59,10 @@ archives:
     format_overrides:
       - goos: windows
         formats: ["zip"]
+    files:
+      - LICENSE
+      - README.md
+      - fsb.sample.env
 
 signs:
   - artifacts: checksum
@@ -87,3 +91,5 @@ release:
     owner: EverythingSuckz
     name: TG-FileStreamBot
   prerelease: auto
+  extra_files:
+    - glob: install.sh

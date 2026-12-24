@@ -1,4 +1,5 @@
-FROM --platform=$BUILDPLATFORM golang:1.25-alpine3.21 AS builder
+# for development, releases are built with goreleaser.Dockerfile
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /app
