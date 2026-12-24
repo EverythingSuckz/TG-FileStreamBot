@@ -40,3 +40,15 @@ jobs:
           new=$("$fsb" -v)
           echo "$old -> $new"
           [[ "$old" == *" 3.0.0" && "$new" != "$old" ]]
+      - name: Install the latest release
+        if: runner.os != 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # runners share an IP, so GitHub limits them without a login
+          echo "machine api.github.com login token password $GH_TOKEN" > ~/.netrc
+          echo netrc > ~/.curlrc
+          cd "$(mktemp -d)"
+          bash < "$GITHUB_WORKSPACE/install.sh"
+          FSB/fsb -v
+          test -s FSB/fsb.env

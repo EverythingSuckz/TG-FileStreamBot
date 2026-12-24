@@ -20,7 +20,7 @@ GUM_VERSION="0.13.0"
 TMPFILES=()
 HAS_TTY="false"
 
-if [[ -r /dev/tty ]]; then
+if { : < /dev/tty; } 2>/dev/null; then
     HAS_TTY="true"
 fi
 
@@ -514,7 +514,7 @@ main() {
         esac
     fi
 
-    if [[ -n "$GUM" ]]; then
+    if can_use_tui; then
         "$GUM" spin --spinner dot --title "Downloading components..." -- sleep 0.1
     fi
 
