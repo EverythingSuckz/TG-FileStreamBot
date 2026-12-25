@@ -23,11 +23,11 @@ var ValueOf = &config{}
 type allowedUsers []int64
 
 func (au *allowedUsers) Decode(value string) error {
-	if value == "" {
-		return nil
-	}
-	ids := strings.Split(string(value), ",")
-	for _, id := range ids {
+	for id := range strings.SplitSeq(value, ",") {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
 		idInt, err := strconv.ParseInt(id, 10, 64)
 		if err != nil {
 			return err
