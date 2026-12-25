@@ -224,9 +224,9 @@ main() {
     local EXISTING_FSB=""
     if command -v fsb &> /dev/null; then
         EXISTING_FSB="$(command -v fsb)"
-    elif [[ -x "$PWD/fsb" ]]; then
+    elif [[ -f "$PWD/fsb" && -x "$PWD/fsb" ]]; then
         EXISTING_FSB="$PWD/fsb"
-    elif [[ -x "$PWD/FSB/fsb" ]]; then
+    elif [[ -f "$PWD/FSB/fsb" && -x "$PWD/FSB/fsb" ]]; then
         EXISTING_FSB="$PWD/FSB/fsb"
     fi
 

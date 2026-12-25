@@ -60,5 +60,9 @@ jobs:
           bash < "$GITHUB_WORKSPACE/install.sh"
           FSB/fsb -v
           [[ "$(cat FSB/fsb.env)" == "API_ID=1" ]]
+          # it must find the program, not the folder, and remove it
+          printf '4\ny\n' | bash "$GITHUB_WORKSPACE/install.sh" | tee uninstall.log
+          grep -q "FSB/fsb.*version: v" uninstall.log
+          [[ ! -e FSB ]]
           # and nothing may be left behind
           [[ -z "$(ls -A tmp)" ]]
