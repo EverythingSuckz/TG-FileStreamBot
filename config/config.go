@@ -122,9 +122,9 @@ func (c *config) loadConfigFromArgs(log *zap.Logger, cmd *cobra.Command) {
 	if botToken != "" {
 		os.Setenv("BOT_TOKEN", botToken)
 	}
-	logChannelID, _ := cmd.Flags().GetString("log-channel")
-	if logChannelID != "" {
-		os.Setenv("LOG_CHANNEL", logChannelID)
+	logChannelID, _ := cmd.Flags().GetInt64("log-channel")
+	if logChannelID != 0 {
+		os.Setenv("LOG_CHANNEL", strconv.FormatInt(logChannelID, 10))
 	}
 	dev, _ := cmd.Flags().GetBool("dev")
 	if dev {
