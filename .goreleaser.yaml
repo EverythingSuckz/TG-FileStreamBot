@@ -93,3 +93,4 @@ release:
   prerelease: auto
   extra_files:
     - glob: install.sh
+    - glob: install.ps1

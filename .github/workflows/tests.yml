@@ -66,3 +66,30 @@ jobs:
           [[ ! -e FSB ]]
           # and nothing may be left behind
           [[ -z "$(ls -A tmp)" ]]
+      - name: Install the latest release on Windows
+        if: runner.os == 'Windows'
+        run: |
+          script=$(cygpath -m "$GITHUB_WORKSPACE/install.ps1")
+          # 5.1 comes with Windows, pwsh is the newer one
+          for ps in powershell pwsh; do
+            cd "$(mktemp -d)"
+            mkdir tmp
+            TEMP=$(cygpath -w "$PWD/tmp")
+            export TEMP TMP="$TEMP"
+            run() { "$ps" -NoProfile -ExecutionPolicy Bypass -Command "$1; Get-Content -Raw '$script' | iex"; }
+            run ""
+            FSB/fsb.exe -v
+            test -s FSB/fsb.env
+            # again over an old version, the settings must stay
+            echo old > FSB/fsb.exe
+            echo "API_ID=1" > FSB/fsb.env
+            run ""
+            FSB/fsb.exe -v
+            [[ "$(cat FSB/fsb.env)" == "API_ID=1" ]]
+            # a broken download must not be installed
+            echo old > FSB/fsb.exe
+            if run "Import-Module Microsoft.PowerShell.Utility; function Get-FileHash { @{ Hash = 'BAD' } }"; then exit 1; fi
+            [[ "$(cat FSB/fsb.exe)" == "old" ]]
+            # and nothing may be left behind
+            [[ -z "$(ls -A tmp)" ]]
+          done
