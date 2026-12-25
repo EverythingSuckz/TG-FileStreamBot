@@ -49,6 +49,16 @@ jobs:
           echo "machine api.github.com login token password $GH_TOKEN" > ~/.netrc
           echo netrc > ~/.curlrc
           cd "$(mktemp -d)"
+          export TMPDIR="$PWD/tmp"
+          mkdir tmp
           bash < "$GITHUB_WORKSPACE/install.sh"
           FSB/fsb -v
           test -s FSB/fsb.env
+          # again without the program, the settings must stay
+          rm FSB/fsb
+          echo "API_ID=1" > FSB/fsb.env
+          bash < "$GITHUB_WORKSPACE/install.sh"
+          FSB/fsb -v
+          [[ "$(cat FSB/fsb.env)" == "API_ID=1" ]]
+          # and nothing may be left behind
+          [[ -z "$(ls -A tmp)" ]]

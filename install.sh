@@ -17,7 +17,6 @@ NC='\033[0m' # No Color
 
 REPO="EverythingSuckz/TG-FileStreamBot"
 GUM_VERSION="0.13.0"
-TMPFILES=()
 HAS_TTY="false"
 
 if { : < /dev/tty; } 2>/dev/null; then
@@ -72,18 +71,12 @@ gum_input() {
 }
 
 # --------------- TEMP RUNTIME ---------------
-cleanup() {
-    for f in "${TMPFILES[@]:-}"; do
-        rm -rf "$f" 2>/dev/null || true
-    done
-}
-trap cleanup EXIT
+# One folder for everything, so it can all be removed at the end
+TMP_ROOT="$(mktemp -d)"
+trap 'rm -rf "$TMP_ROOT" 2>/dev/null || true' EXIT
 
 mktempdir() {
-    local d
-    d="$(mktemp -d)"
-    TMPFILES+=("$d")
-    echo "$d"
+    mktemp -d "$TMP_ROOT/XXXXXX"
 }
 
 # --------------- LOGGING UI ---------------
@@ -569,7 +562,8 @@ main() {
         # Use a temporary gpg home to leave the user's keys and settings alone
         GNUPGHOME="$(mktempdir)"
         export GNUPGHOME
-        gpg --import dev_key.asc >/dev/null 2>&1
+        # May fail without gpg's helpers, the check below decides
+        gpg --import dev_key.asc >/dev/null 2>&1 || true
         
         if gpg --verify checksums.txt.sig checksums.txt >/dev/null 2>&1; then
            sig_verified=true
@@ -667,7 +661,9 @@ main() {
     fi
 
     # Download Env if requested
-    if [[ "$WANT_ENV" == "yes" ]]; then
+    if [[ "$WANT_ENV" == "yes" && -e "$ENV_DIR/fsb.env" ]]; then
+        ui_info "Keeping your existing $ENV_DIR/fsb.env"
+    elif [[ "$WANT_ENV" == "yes" ]]; then
         ui_info "Downloading sample configuration to $ENV_DIR/fsb.env..."
         if [[ ! -d "$ENV_DIR" ]]; then
             mkdir -p "$ENV_DIR" 2>/dev/null || sudo mkdir -p "$ENV_DIR"
