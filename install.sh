@@ -566,17 +566,19 @@ main() {
         ui_info "gpg detected. Fetching developer's public key..."
         download_file "https://github.com/EverythingSuckz.gpg" "dev_key.asc"
         
-        # Create a temporary keyring to avoid polluting the user's keychain
-        local keyring="--no-default-keyring --keyring ./temp_keyring.gpg"
-        gpg $keyring --import dev_key.asc >/dev/null 2>&1
+        # Use a temporary gpg home to leave the user's keys and settings alone
+        GNUPGHOME="$(mktempdir)"
+        export GNUPGHOME
+        gpg --import dev_key.asc >/dev/null 2>&1
         
-        if gpg $keyring --verify checksums.txt.sig checksums.txt >/dev/null 2>&1; then
+        if gpg --verify checksums.txt.sig checksums.txt >/dev/null 2>&1; then
            sig_verified=true
            ui_success "Signature verified successfully."
         else
            ui_warn "Signature verification failed. The release might be compromised."
            sig_verified=false
         fi
+        gpgconf --kill all >/dev/null 2>&1 || true
     else
         ui_warn "No gpg executable found; skipping signature validation."
         sig_verified=true
