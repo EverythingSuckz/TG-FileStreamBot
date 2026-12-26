@@ -32,7 +32,7 @@ dockers_v2:
     
     tags:
     - "{{ .Tag }}"
-    - "v{{ .Major }}.{{ .Minor }}"
+    - "{{ if not .Prerelease }}v{{ .Major }}.{{ .Minor }}{{ end }}"
     - "{{ if not .Prerelease }}latest{{ end }}"
 
     dockerfile: goreleaser.Dockerfile
