@@ -587,11 +587,8 @@ main() {
 
     ui_info "Extracting binary..."
     if [[ "$ASSET_NAME" == *.zip ]]; then
-        if ! command -v unzip &> /dev/null; then
-            ui_error "unzip is required to extract Windows binaries."
-            exit 1
-        fi
-        unzip -q "$dl_dir/$ASSET_NAME" -d "$dl_dir"
+        # Git Bash may have no unzip, but the tar from Windows opens zip files
+        (cd "$dl_dir" && "$SYSTEMROOT/System32/tar.exe" -xf "$ASSET_NAME")
     else
         tar -xzf "$dl_dir/$ASSET_NAME" -C "$dl_dir"
     fi
