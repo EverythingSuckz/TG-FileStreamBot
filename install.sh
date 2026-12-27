@@ -141,7 +141,7 @@ bootstrap_gum() {
     base="https://github.com/charmbracelet/gum/releases/download/v${GUM_VERSION}"
     gum_tmpdir="$(mktempdir)"
 
-    if download_file "${base}/${asset}" "$gum_tmpdir/$asset"; then
+    if download_file "${base}/${asset}" "$gum_tmpdir/$asset" 2>/dev/null; then
         tar -xzf "$gum_tmpdir/$asset" -C "$gum_tmpdir" >/dev/null 2>&1
         local gum_path
         gum_path="$(find "$gum_tmpdir" -type f -name gum | head -n1)"
@@ -158,11 +158,12 @@ bootstrap_gum() {
 detect_system() {
     OS="unknown"
     ARCH="unknown"
+    EXE=""
     
     case "$(uname -s)" in
         Darwin) OS="darwin" ;;
         Linux) OS="linux" ;;
-        MINGW*|MSYS*|CYGWIN*) OS="windows" ;;
+        MINGW*|MSYS*|CYGWIN*) OS="windows"; EXE=".exe" ;;
     esac
 
     case "$(uname -m)" in
@@ -598,7 +599,7 @@ main() {
     # The tarball contains the binary, possibly named `fsb` or inside a folder. 
     # Usually it extracts right out as `fsb`.
     local bin_file
-    bin_file="$(find "$dl_dir" -type f \( -name "fsb" -o -name "TG-FileStreamBot" \) | head -n1)"
+    bin_file="$(find "$dl_dir" -type f \( -name "fsb$EXE" -o -name "TG-FileStreamBot$EXE" \) | head -n1)"
 
     if [[ -z "$bin_file" ]]; then
         ui_error "Could not find the executable inside the extracted archive."
@@ -613,13 +614,13 @@ main() {
     fi
 
     ui_info "Installing to $INSTALL_DIR..."
-    if mv "$bin_file" "$INSTALL_DIR/fsb" 2>/dev/null; then
+    if mv "$bin_file" "$INSTALL_DIR/fsb$EXE" 2>/dev/null; then
         ui_success "Installed successfully!"
     else
         ui_info "Elevated permissions required to write to $INSTALL_DIR"
         # Use sudo on unix, but check if we are on windows first
         if command -v sudo &> /dev/null; then
-            if sudo mv "$bin_file" "$INSTALL_DIR/fsb"; then
+            if sudo mv "$bin_file" "$INSTALL_DIR/fsb$EXE"; then
                 ui_success "Installed successfully!"
             else
                 ui_error "Installation failed due to permissions."

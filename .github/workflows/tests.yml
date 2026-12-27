@@ -41,7 +41,6 @@ jobs:
           echo "$old -> $new"
           [[ "$old" == *" 3.0.0" && "$new" != "$old" ]]
       - name: Install the latest release
-        if: runner.os != 'Windows'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -51,14 +50,17 @@ jobs:
           cd "$(mktemp -d)"
           export TMPDIR="$PWD/tmp"
           mkdir tmp
+          fsb="FSB/fsb$(go env GOEXE)"
           bash < "$GITHUB_WORKSPACE/install.sh"
-          FSB/fsb -v
+          # ls shows the real name, Git Bash finds fsb.exe as fsb too
+          ls FSB | grep -qx "$(basename "$fsb")"
+          "$fsb" -v
           test -s FSB/fsb.env
           # again without the program, the settings must stay
-          rm FSB/fsb
+          rm "$fsb"
           echo "API_ID=1" > FSB/fsb.env
           bash < "$GITHUB_WORKSPACE/install.sh"
-          FSB/fsb -v
+          "$fsb" -v
           [[ "$(cat FSB/fsb.env)" == "API_ID=1" ]]
           # it must find the program, not the folder, and remove it
           printf '4\ny\n' | bash "$GITHUB_WORKSPACE/install.sh" | tee uninstall.log
@@ -66,7 +68,7 @@ jobs:
           [[ ! -e FSB ]]
           # and nothing may be left behind
           [[ -z "$(ls -A tmp)" ]]
-      - name: Install the latest release on Windows
+      - name: Install the latest release with PowerShell
         if: runner.os == 'Windows'
         run: |
           script=$(cygpath -m "$GITHUB_WORKSPACE/install.ps1")
